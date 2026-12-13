@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Class Flashcards v4</title>
+  <script src="https://cdn.jsdelivr.net/npm/brython@3.12.4/brython.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/brython@3.12.4/brython_stdlib.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root{font-family:system-ui,sans-serif;color:#1f2937;background:#f4f6fb;--brand:#4f46e5;--green:#15803d;--red:#b91c1c}
+    *{box-sizing:border-box}body{margin:0}header{background:var(--brand);color:white;padding:1rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+    h1{font-size:1.35rem;margin:0}main{max-width:900px;margin:1.25rem auto;padding:0 1rem}
+    button,input,select{font:inherit;padding:.6rem .8rem;border:1px solid #cbd5e1;border-radius:8px}
+    button{background:var(--brand);color:#fff;border:0;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
+    nav,.row,.toolbar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.75rem 0}
+    nav button{background:#ffffff33}.active{background:#fff;color:var(--brand)}
+    input[type=text],select{min-width:130px;flex:1;background:white}.hidden{display:none!important}
+    .panel,.card{background:white;border-radius:14px;padding:1rem;box-shadow:0 3px 14px #0000000c;margin:1rem 0}
+    .card{min-height:230px;display:grid;place-items:center;text-align:center;font-size:1.5rem;cursor:pointer}
+    .card img,.question-image{max-height:180px;max-width:100%;object-fit:contain;border-radius:8px}
+    .muted{text-align:center;color:#64748b}.danger{background:var(--red)}.good{background:var(--green)}
+    .progress{height:8px;background:#e2e8f0;border-radius:9px;overflow:hidden}.progress div{height:100%;background:var(--green);width:0}
+    table{width:100%;border-collapse:collapse;background:white}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #e2e8f0;vertical-align:middle}
+    .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}.choices button{min-height:3rem;background:#e0e7ff;color:#1f2937;text-align:left}
+    .choices button.selected{background:var(--brand);color:white}.code{font-size:2.4rem;letter-spacing:.3rem;color:var(--brand);font-weight:800;text-align:center}
+    #live-error{color:var(--red);min-height:1.3em}ol{padding-left:1.5rem}li{padding:.2rem}
+    @media(max-width:540px){.choices{grid-template-columns:1fr}td,th{padding:.4rem;font-size:.9rem}}
+  </style>
+</head>
+<body onload="brython()">
+<header>
+  <h1>Class Flashcards v4</h1>
+  <nav>
+    <button id="tab-study" class="active">Study</button>
+    <button id="tab-teacher">Teacher</button>
+    <button id="tab-live">Live game</button>
+  </nav>
+</header>
+<main>
+  <div class="row"><label for="deck-select">Deck</label><select id="deck-select"></select></div>
+  <section id="study-view">
+    <div class="toolbar">
+      <button id="study-flip" class="active">Flip cards</button><button id="study-quiz">Quiz</button>
+      <button id="shuffle">Shuffle</button><button id="restart">Restart</button>
+    </div>
+    <div class="progress"><div id="progress-bar"></div></div><p id="counter" class="muted"></p>
+    <div id="study-card" class="card" tabindex="0"></div>
+    <p id="study-hint" class="muted">Click the card to reveal its definition.</p>
+    <div id="study-answer" class="row hidden"><input id="quiz-answer" type="text" placeholder="Type the definition">
+      <button id="quiz-check">Check</button></div>
+    <p id="study-feedback" class="muted"></p>
+    <div class="row"><button id="missed" class="danger">Still learning</button><button id="known" class="good">Got it</button></div>
+    <div id="session-summary" class="panel hidden"></div>
+  </section>
+  <section id="teacher-view" class="hidden">
+    <h2>Teacher: deck editor</h2>
+    <div class="row"><input id="deck-name" type="text" placeholder="New deck name"><button id="add-deck">Create deck</button>
+      <button id="delete-deck" class="danger">Delete deck</button></div>
+    <div class="row"><input id="term" type="text" placeholder="Term"><input id="definition" type="text" placeholder="Definition">
+      <button id="add-card">Add card</button></div>
+    <p>Optional image (JPEG, PNG, or WebP; up to 5 MB). Images are uploaded to your public Supabase bucket.</p>
+    <div class="row"><input id="image-file" type="file" accept="image/jpeg,image/png,image/webp"><button id="upload-image">Upload image to new card</button></div>
+    <p id="upload-status" class="muted"></p>
+    <table><thead><tr><th>Term</th><th>Definition</th><th>Image</th><th></th></tr></thead><tbody id="card-list"></tbody></table>
+    <div class="row"><button id="export-deck">Export JSON</button><label>Import JSON <input id="import-deck" type="file" accept=".json,application/json"></label></div>
+    <p id="teacher-msg" class="muted"></p>
+  </section>
+  <section id="live-view" class="hidden">
+    <div id="live-setup">
+      <h2>Live classroom game</h2>
+      <p class="muted">Host a deck or join with the teacher's code. Use nicknames; don't enter student personal information.</p>
+      <div class="panel">
+        <h3>Teacher</h3>
+        <label for="team-count">Scoring</label>
+        <select id="team-count"><option value="0">Individual</option><option value="2">2 balanced teams</option>
+          <option value="3">3 balanced teams</option><option value="4">4 balanced teams</option></select>
+        <button id="host-game">Host selected deck</button>
+      </div>
+      <div class="panel"><h3>Student</h3>
+        <div class="row"><input id="join-code" maxlength="6" placeholder="6-character code"><input id="join-name" maxlength="20" placeholder="Nickname">
+          <button id="join-game">Join game</button></div>
+      </div>
+    </div>
+    <div id="live-room" class="hidden">
+      <p id="live-role" class="muted"></p><div class="code" id="room-code"></div>
+      <p id="live-message" class="muted">Waiting for the teacher to start...</p>
+      <img id="question-image" class="question-image hidden" alt="Flashcard illustration">
+      <h2 id="question-term" class="muted"></h2>
+      <p id="question-clock" class="muted"></p><div id="live-choices" class="choices"></div>
+      <p id="answer-feedback" class="muted"></p>
+      <div class="panel"><h3>Leaderboard</h3><ol id="leaderboard"></ol></div>
+      <div class="panel" id="team-board-wrap"><h3>Team scores</h3><ol id="team-board"></ol></div>
+      <div class="row"><button id="start-game" class="good hidden">Start game</button><button id="next-question" class="hidden">Next question</button>
+        <button id="end-game" class="danger">End game</button><button id="leave-game" class="danger">Leave</button></div>
+    </div>
+    <p id="live-error"></p>
+    <p id="connection-status" class="muted">Connecting to Supabase...</p>
+  </section>
+</main>
+<script>
+  // Use only the public anon/publishable key here. Never put a service-role key in this file.
+  window.SUPABASE_URL = "https://firvvtbegjtraptooywk.supabase.co";
+  window.SUPABASE_ANON_KEY = "sb_publishable_lXHyTJFAN9E595aMi66Mbw_ixQPcqr_";
+</script>
+<script>
+(() => {
+  const {createClient} = window.supabase;
+  const configured = !window.SUPABASE_URL.includes("YOUR-PROJECT") &&
+    !window.SUPABASE_ANON_KEY.includes("YOUR_SUPABASE");
+  const db = configured ? createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY) : null;
+  const $ = id => document.getElementById(id);
+  let gameId = null, isHost = false, channel = null, countdown = null, ownTeam = null;
+  let sessionReady = false;
+  const msg = text => { $("live-error").textContent = text || ""; };
+  const notify = text => { $("upload-status").textContent = text || ""; };
+  const deckRead = () => {
+    try { return JSON.parse(localStorage.getItem("flashcards_decks_v4") || "{}"); }
+    catch { return {}; }
+  };
+  const deckWrite = decks => {
+    localStorage.setItem("flashcards_decks_v4", JSON.stringify(decks));
+    window.dispatchEvent(new Event("deck-updated"));
+  };
+  const currentDeck = () => $("deck-select").value;
+  const currentCards = () => deckRead()[currentDeck()] || [];
+  const rpc = (name, args) => db.rpc(name, args).then(({data,error}) => {
+    if (error) throw error;
+    return data;
+  });
+  const signedIn = async () => {
+    if (!db) throw new Error("Set the Supabase project URL and anon key in index_v4.html first.");
+    const {data,error} = await db.auth.getSession();
+    if (error) throw error;
+    if (data.session) return;
+    const result = await db.auth.signInAnonymously();
+    if (result.error) throw result.error;
+  };
+  const showRoom = (host, code) => {
+    isHost = host;
+    $("live-setup").classList.add("hidden");
+    $("live-room").classList.remove("hidden");
+    $("live-role").textContent = host ? "Teacher host" : "Student player";
+    $("room-code").textContent = code || "";
+    $("start-game").classList.toggle("hidden", !host);
+    $("next-question").classList.toggle("hidden", true);
+    $("team-board-wrap").classList.toggle("hidden", $("team-count").value === "0" && host);
+  };
+  const subscribe = id => {
+    if (channel) db.removeChannel(channel);
+    channel = db.channel("live-game-" + id)
+      .on("postgres_changes",{event:"*",schema:"public",table:"live_games",filter:"id=eq."+id},refreshState)
+      .on("postgres_changes",{event:"*",schema:"public",table:"live_players",filter:"game_id=eq."+id},refreshState)
+      .subscribe(status => {
+        $("connection-status").textContent = "Realtime: " + status;
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT")
+          msg("Realtime connection failed. Check whether your network allows Supabase WebSockets.");
+      });
+    refreshState();
+  };
+  const renderBoard = state => {
+    const board = $("leaderboard");
+    board.replaceChildren();
+    (state.players || []).forEach(p => {
+      const li = document.createElement("li");
+      li.textContent = `${p.name}${p.team_number ? " · Team " + p.team_number : ""} — ${p.score}`;
+      board.append(li);
+    });
+    const teams = $("team-board");
+    teams.replaceChildren();
+    (state.teams || []).forEach(t => {
+      const li = document.createElement("li");
+      li.textContent = `Team ${t.team_number} — ${t.score}`;
+      teams.append(li);
+    });
+    $("team-board-wrap").classList.toggle("hidden", !state.team_count);
+  };
+  const refreshState = async () => {
+    if (!gameId) return;
+    try {
+      const s = await rpc("get_live_state",{p_game_id:gameId});
+      renderBoard(s);
+      if (s.status === "lobby") {
+        $("live-message").textContent = `Waiting for the teacher. ${s.players.length} player(s) joined.`;
+        $("start-game").classList.toggle("hidden", !isHost || !s.players.length);
+        $("question-term").textContent = "";
+        $("live-choices").replaceChildren();
+      } else if (s.status === "active") {
+        $("start-game").classList.add("hidden");
+        $("live-message").textContent = `Question ${s.question} of ${s.question_count}` +
+          (s.team_number ? ` · Team ${s.team_number}` : "");
+        $("question-term").textContent = s.term || "";
+        $("question-image").classList.toggle("hidden", !s.image_url);
+        if (s.image_url) $("question-image").src = s.image_url;
+        const choices = $("live-choices");
+        choices.replaceChildren();
+        (s.choices || []).forEach((choice,i) => {
+          const b = document.createElement("button");
+          b.textContent = choice;
+          b.disabled = isHost || s.answered || s.remaining_seconds <= 0;
+          b.addEventListener("click", () => submitAnswer(i));
+          choices.append(b);
+        });
+        const reveal = s.correct_index !== null;
+        $("answer-feedback").textContent = reveal ? `Correct answer: ${s.choices[s.correct_index]}` :
+          (s.answered ? "Answer locked in. Waiting for the question to close." : "");
+        $("next-question").classList.toggle("hidden", !isHost || !reveal);
+        $("question-clock").textContent = reveal ? "Time is up" : `${s.remaining_seconds}s`;
+        if (countdown) clearInterval(countdown);
+        if (!reveal) countdown = setInterval(() => {
+          const n = Math.max(0, Number($("question-clock").textContent.replace("s","")) - 1);
+          $("question-clock").textContent = n + "s";
+          if (!n) refreshState();
+        },1000);
+      } else {
+        $("live-message").textContent = s.status === "finished" ? "Game over!" : "Game ended.";
+        $("question-term").textContent = "";
+        $("live-choices").replaceChildren();
+        $("start-game").classList.add("hidden");
+        $("next-question").classList.add("hidden");
+      }
+    } catch (e) { msg(e.message || "Could not load game state."); }
+  };
+  const submitAnswer = async choice => {
+    try {
+      await rpc("submit_live_answer",{p_game_id:gameId,p_choice:choice});
+      await refreshState();
+    } catch (e) { msg(e.message || "Answer could not be submitted."); }
+  };
+  const makeQuestions = cards => {
+    const valid = cards.filter(c => c.term && c.definition);
+    const definitions = [...new Set(valid.map(c => c.definition))];
+    if (definitions.length < 2) throw new Error("Add at least two cards with different definitions.");
+    valid.sort(() => Math.random() - .5);
+    return valid.slice(0,15).map(c => {
+      const wrong = definitions.filter(d => d !== c.definition).sort(() => Math.random() - .5).slice(0,3);
+      const choices = [c.definition,...wrong].sort(() => Math.random() - .5);
+      const bucketPrefix = window.SUPABASE_URL + "/storage/v1/object/public/flashcard-images/";
+      const imageUrl = c.image_url && c.image_url.startsWith(bucketPrefix) ? c.image_url : null;
+      return {term:c.term,image_url:imageUrl,choices,correct_index:choices.indexOf(c.definition)};
+    });
+  };
+
+  $("host-game").addEventListener("click", async () => {
+    msg("");
+    try {
+      await signedIn();
+      const questions = makeQuestions(currentCards());
+      const result = await rpc("create_live_game",{p_questions:questions,p_team_count:Number($("team-count").value)});
+      gameId = result.game_id; ownTeam = null;
+      showRoom(true,result.code); subscribe(gameId);
+    } catch (e) { msg(e.message || "Could not create game."); }
+  });
+  $("join-game").addEventListener("click", async () => {
+    msg("");
+    try {
+      await signedIn();
+      const result = await rpc("join_live_game",{p_code:$("join-code").value.trim().toUpperCase(),p_name:$("join-name").value.trim()});
+      gameId = result.game_id; ownTeam = result.team_number;
+      showRoom(false,$("join-code").value.trim().toUpperCase()); subscribe(gameId);
+    } catch (e) { msg(e.message || "Could not join that game."); }
+  });
+  $("start-game").addEventListener("click", async () => {
+    try { await rpc("start_live_game",{p_game_id:gameId}); await refreshState(); }
+    catch(e) { msg(e.message || "Could not start game."); }
+  });
+  $("next-question").addEventListener("click", async () => {
+    try { await rpc("next_live_question",{p_game_id:gameId}); await refreshState(); }
+    catch(e) { msg(e.message || "Could not advance game."); }
+  });
+  $("end-game").addEventListener("click", async () => {
+    if (!isHost || !gameId) return;
+    try { await rpc("end_live_game",{p_game_id:gameId}); await refreshState(); }
+    catch(e) { msg(e.message || "Could not end game."); }
+  });
+  const leave = () => {
+    if (countdown) clearInterval(countdown);
+    if (channel) db.removeChannel(channel);
+    channel = null; gameId = null; isHost = false;
+    $("live-room").classList.add("hidden"); $("live-setup").classList.remove("hidden");
+    $("room-code").textContent = ""; $("live-choices").replaceChildren(); msg("");
+  };
+  $("leave-game").addEventListener("click",leave);
+
+  $("upload-image").addEventListener("click", async () => {
+    const file = $("image-file").files[0];
+    const term = $("term").value.trim(), definition = $("definition").value.trim();
+    if (!file || !term || !definition) { notify("Enter a term and definition, then choose an image."); return; }
+    if (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 5*1024*1024) {
+      notify("Choose a JPEG, PNG, or WebP image up to 5 MB."); return;
+    }
+    try {
+      await signedIn();
+      const {data:{user}} = await db.auth.getUser();
+      const ext = file.type.split("/")[1].replace("jpeg","jpg");
+      const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+      const {error} = await db.storage.from("flashcard-images").upload(path,file,{contentType:file.type,upsert:false});
+      if (error) throw error;
+      const {data} = db.storage.from("flashcard-images").getPublicUrl(path);
+      const decks = deckRead(); decks[currentDeck()].push({term,definition,image_url:data.publicUrl});
+      deckWrite(decks); $("term").value = ""; $("definition").value = ""; $("image-file").value = "";
+      notify("Image uploaded and card added.");
+    } catch(e) { notify(e.message || "Image upload failed."); }
+  });
+
+  if (!configured) $("connection-status").textContent = "Configure Supabase URL and anon key to enable Live games and image uploads.";
+  else signedIn().then(() => {
+    sessionReady = true; $("connection-status").textContent = "Connected to Supabase.";
+  }).catch(e => $("connection-status").textContent = e.message || "Could not connect to Supabase.");
+})();
+</script>
+<script type="text/python">
+from browser import document, window, bind, html
+import json, random
+
+KEY = "flashcards_decks_v4"
+DEFAULT = {"Sample: Science": [
+    {"term":"Photosynthesis","definition":"Plants use sunlight to turn water and carbon dioxide into sugar and oxygen"},
+    {"term":"Mitochondria","definition":"The organelle that produces most of a cell's energy"},
+    {"term":"Ecosystem","definition":"Living things interacting with each other and their environment"},
+    {"term":"Evaporation","definition":"The change from liquid water into water vapor"},
+]}
+
+def load_decks():
+    try:
+        saved = window.localStorage.getItem(KEY)
+        data = json.loads(saved) if saved else DEFAULT
+        if not saved:
+            window.localStorage.setItem(KEY, json.dumps(DEFAULT))
+        return data if isinstance(data, dict) and data else DEFAULT
+    except Exception:
+        return DEFAULT
+
+decks = load_decks()
+current = list(decks.keys())[0]
+cards, index, mode, flipped, missed_cards = [], 0, "flip", False, []
+known = 0
+
+def save():
+    window.localStorage.setItem(KEY, json.dumps(decks))
+    window.dispatchEvent(window.Event.new("deck-updated"))
+
+def el(name): return document[name]
+def show(name): el(name).classList.remove("hidden")
+def hide(name): el(name).classList.add("hidden")
+def msg(text): el("teacher-msg").text = text
+
+def refresh_select():
+    sel = el("deck-select"); sel.clear()
+    for name in decks:
+        option = html.OPTION(name, value=name)
+        if name == current: option.selected = True
+        sel <= option
+
+def render_card():
+    if not cards:
+        el("study-card").text = "No cards yet — add some in Teacher."
+        el("counter").text = "0 cards"
+        el("progress-bar").style.width = "0%"
+        return
+    if index >= len(cards):
+        el("counter").text = ""
+        el("progress-bar").style.width = "100%"
+        el("study-card").text = ""
+        el("session-summary").clear()
+        el("session-summary") <= html.H2("Session complete")
+        el("session-summary") <= html.P(f"You knew {known} of {len(cards)} cards.")
+        if missed_cards:
+            review = html.BUTTON("Review missed cards")
+            review.bind("click", lambda ev: start(list(missed_cards)))
+            el("session-summary") <= review
+        restart_button = html.BUTTON("Start over")
+        restart_button.bind("click", lambda ev: start())
+        el("session-summary") <= restart_button
+        show("session-summary")
+        return
+    hide("session-summary")
+    card = cards[index]
+    el("counter").text = f"Card {index + 1} of {len(cards)}"
+    el("progress-bar").style.width = f"{index / len(cards) * 100}%"
+    el("study-card").clear()
+    text = card["term"] if not flipped else card["definition"]
+    el("study-card") <= html.DIV(text)
+    bucket_prefix = str(window.SUPABASE_URL) + "/storage/v1/object/public/flashcard-images/"
+    if card.get("image_url") and str(card["image_url"]).startswith(bucket_prefix):
+        image = html.IMG(src=card["image_url"], alt=f"Image for {card['term']}")
+        el("study-card") <= image
+    el("study-hint").text = "Click the card to reveal its definition." if mode == "flip" else "Type the definition."
+    el("study-answer").classList.toggle("hidden", mode != "quiz")
+    el("study-feedback").text = ""
+
+def start(cards_arg=None):
+    global cards, index, known, missed_cards, flipped
+    cards = list(cards_arg if cards_arg is not None else decks.get(current, []))
+    index, known, missed_cards, flipped = 0, 0, [], False
+    render_card()
+
+def advance(is_known):
+    global index, known, flipped
+    if is_known: known += 1
+    else: missed_cards.append(cards[index])
+    index += 1; flipped = False
+    render_card()
+
+def refresh_list():
+    body = el("card-list"); body.clear()
+    for i, card in enumerate(decks.get(current, [])):
+        edit = html.BUTTON("Edit")
+        edit.bind("click", lambda ev, i=i: edit_card(i))
+        delete = html.BUTTON("Delete", Class="danger")
+        delete.bind("click", lambda ev, i=i: delete_card(i))
+        picture = ""
+        if card.get("image_url"):
+            picture = html.IMG(src=card["image_url"], alt="Card image")
+            picture.style.maxWidth = "80px"
+            picture.style.maxHeight = "60px"
+        body <= html.TR([html.TD(card["term"]), html.TD(card["definition"]), html.TD(picture), html.TD([edit, " ", delete])])
+
+def edit_card(i):
+    card = decks[current][i]
+    term = window.prompt("Term:", card["term"])
+    if term is None: return
+    definition = window.prompt("Definition:", card["definition"])
+    if definition is None: return
+    if term.strip() and definition.strip():
+        card["term"], card["definition"] = term.strip(), definition.strip()
+        save(); refresh_list(); start(); msg("Card updated.")
+
+def delete_card(i):
+    if window.confirm("Delete this card?"):
+        decks[current].pop(i); save(); refresh_list(); start(); msg("Card deleted.")
+
+def switch(name):
+    for tab in ("study", "teacher", "live"):
+        el("tab-" + tab).classList.toggle("active", tab == name)
+        el(tab + "-view").classList.toggle("hidden", tab != name)
+    if name == "teacher": refresh_list()
+    if name == "study": start()
+
+@bind("#tab-study", "click")
+def tab_study(ev): switch("study")
+
+@bind("#tab-teacher", "click")
+def tab_teacher(ev): switch("teacher")
+
+@bind("#tab-live", "click")
+def tab_live(ev): switch("live")
+
+@bind("#deck-select", "change")
+def deck_change(ev):
+    global current
+    current = ev.target.value
+    start(); refresh_list()
+
+@bind("#study-card", "click")
+def flip(ev):
+    global flipped
+    if mode == "flip" and index < len(cards):
+        flipped = not flipped; render_card()
+
+@bind("#study-card", "keydown")
+def flip_key(ev):
+    if ev.key in (" ", "Enter"):
+        ev.preventDefault(); flip(ev)
+
+@bind("#known", "click")
+def known_card(ev):
+    if index < len(cards): advance(True)
+
+@bind("#missed", "click")
+def missed_card(ev):
+    if index < len(cards): advance(False)
+
+@bind("#study-flip", "click")
+def flip_mode(ev):
+    global mode
+    mode = "flip"
+    el("study-flip").classList.add("active"); el("study-quiz").classList.remove("active")
+    start()
+
+@bind("#study-quiz", "click")
+def quiz_mode(ev):
+    global mode
+    mode = "quiz"
+    el("study-quiz").classList.add("active"); el("study-flip").classList.remove("active")
+    start()
+
+@bind("#quiz-check", "click")
+def check_quiz(ev):
+    if index >= len(cards): return
+    given = " ".join(el("quiz-answer").value.lower().split())
+    correct = " ".join(cards[index]["definition"].lower().split())
+    el("study-feedback").text = "Correct!" if given and given == correct else "Answer: " + cards[index]["definition"]
+    el("study-answer").classList.add("hidden")
+
+@bind("#restart", "click")
+def restart(ev): start()
+
+@bind("#shuffle", "click")
+def shuffle(ev):
+    shuffled = list(decks.get(current, [])); random.shuffle(shuffled); start(shuffled)
+
+@bind("#add-card", "click")
+def add_card(ev):
+    term, definition = el("term").value.strip(), el("definition").value.strip()
+    if not term or not definition:
+        msg("Enter both a term and definition."); return
+    decks[current].append({"term":term,"definition":definition})
+    el("term").value = ""; el("definition").value = ""
+    save(); refresh_list(); start(); msg("Card added.")
+
+@bind("#add-deck", "click")
+def add_deck(ev):
+    global current
+    name = el("deck-name").value.strip()
+    if not name or name in decks:
+        msg("Enter a new, unique deck name."); return
+    decks[name] = []; current = name; el("deck-name").value = ""
+    save(); refresh_select(); refresh_list(); start(); msg("Deck created.")
+
+@bind("#delete-deck", "click")
+def delete_deck(ev):
+    global current
+    if len(decks) <= 1:
+        msg("Keep at least one deck."); return
+    if window.confirm(f'Delete deck "{current}"?'):
+        del decks[current]; current = list(decks.keys())[0]
+        save(); refresh_select(); refresh_list(); start(); msg("Deck deleted.")
+
+@bind("#export-deck", "click")
+def export_deck(ev):
+    data = json.dumps({"name":current,"cards":decks[current]}, indent=2)
+    blob = window.Blob.new([data], {"type":"application/json"})
+    url = window.URL.createObjectURL(blob)
+    link = document.createElement("a"); link.href = url; link.download = current.replace(" ","_") + ".json"
+    link.click(); window.URL.revokeObjectURL(url)
+
+@bind("#import-deck", "change")
+def import_deck(ev):
+    files = ev.target.files
+    if not files.length: return
+    reader = window.FileReader.new()
+    def loaded(_):
+        global current
+        try:
+            data = json.loads(reader.result)
+            name = str(data["name"]).strip()
+            imported = [{"term":str(c["term"]).strip(),"definition":str(c["definition"]).strip(),
+                         "image_url":c.get("image_url")} for c in data["cards"]]
+            if not name or not imported or any(not c["term"] or not c["definition"] for c in imported):
+                raise ValueError()
+            base, suffix = name, 2
+            while name in decks:
+                name = f"{base} ({suffix})"; suffix += 1
+            decks[name] = imported; current = name
+            save(); refresh_select(); refresh_list(); start(); msg("Deck imported.")
+        except Exception:
+            msg("Invalid deck JSON.")
+        ev.target.value = ""
+    reader.bind("load", loaded); reader.readAsText(files[0])
+
+window.addEventListener("deck-updated", lambda ev: refresh_list())
+refresh_select(); refresh_list(); start()
+</script>
+</body>
+</html>
